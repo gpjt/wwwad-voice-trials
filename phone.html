@@ -20,10 +20,12 @@
 <p>Some phones change how they play sound the moment a page opens the microphone: quieter, thinner, or out of the
 earpiece. If a site's rain and music did that whenever voice was switched on, it would matter. This one is done by ear.</p>
 <ol>
-  <li>"Play the sound" and listen for a few seconds. It is a voice-like babble with a note moving from left to right under it.</li>
-  <li>"Microphone on". Listen. Press whichever of the buttons under "What did you hear?" is true.</li>
-  <li>"Microphone off". Listen again, and press what is true.</li>
-  <li>Do it again with a wired headset if you have one, and with a Bluetooth one, pressing "Now using" first each time.</li>
+  <li>Press "Play the sound" and listen for a few seconds: a voice-like babble, with a soft note under it that moves from left to right.</li>
+  <li>Press "Microphone on" and keep listening. Did the sound change? Press the button below that says how
+  ("no change" is one of them). Press more than one if more than one is true.</li>
+  <li>Say something. The green bar should move.</li>
+  <li>Press "Microphone off" and listen again. Press what is true of the sound now.</li>
+  <li>For a headset: plug it in or connect it, press which it is under "Now using", and do 2 to 4 again.</li>
   <li>"Copy the results".</li>
 </ol>
 <p>
@@ -51,7 +53,7 @@ earpiece. If a site's rain and music did that whenever voice was switched on, it
 let ctx = null, sound = null, stream = null, listening = null, began = false;
 
 const USING = ['the phone\'s own loudspeaker', 'a wired headset', 'a Bluetooth headset', 'a laptop or desktop'];
-const HEARD = ['no change', 'quieter', 'much quieter', 'thinner, like a phone call', 'moved to the earpiece', 'one side only, or no left and right', 'stopped altogether', 'came back as it was', 'did not come back', 'I can hear myself'];
+const HEARD = ['no change', 'a short gap, then as before', 'quieter', 'much quieter', 'thinner, like a phone call', 'moved to the earpiece', 'one side only, or no left and right', 'stopped altogether', 'came back as it was', 'did not come back', 'I can hear myself'];
 
 function state() { return (sound ? 'sound playing' : 'no sound') + ', microphone ' + (stream ? 'ON' : 'off'); }
 function note(line) { say(stamp() + '  ' + line); }

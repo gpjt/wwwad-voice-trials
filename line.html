@@ -35,13 +35,18 @@ sending your own sound back to yourself may howl.</p>
 <p>
   <label>send <select id="what"><option value="tune">the tune</option><option value="babble">the babble</option><option value="microphone">my microphone</option></select></label>
   <label><input type="checkbox" id="echo"> send my own sound back to me</label>
-  <label>play what arrives <select id="buffer"><option value="0.06">60 ms behind</option><option value="0.12" selected>120 ms behind</option><option value="0.2">200 ms behind</option><option value="0.4">400 ms behind</option></select></label>
+  <label>play what arrives <select id="buffer"><option value="0.06">60 ms behind</option><option value="0.12" selected>120 ms behind</option><option value="0.2">200 ms behind</option><option value="0.4">400 ms behind</option><option value="keep">not now: keep it to play back</option></select></label>
 </p>
 <p>
   <button id="send">Start sending</button>
   <button id="listen" class="plain">Listen only</button>
+  <button id="back" class="plain">Play back the last 40 seconds</button>
   <button id="copy" class="plain">Copy the results</button>
 </p>
+<p><strong>To hear how a microphone sounds while a voice is playing beside it</strong>, alone, with two devices: on the
+one whose microphone is being tried, send "my microphone". On the other, send "the babble" and choose "not now: keep it
+to play back". Talk at the first while the babble plays out of it; stop the babble and talk again. Then, on the other,
+"Play back the last 40 seconds", and listen to what that microphone sent.</p>
 <p id="warn" hidden style="background:#8a1c1c;color:#fff;padding:0.7em;border-radius:8px"></p>
 <pre id="log"></pre>
 <script src="common.js"></script>
@@ -145,6 +150,20 @@ function summaries(whole) {
   }
 }
 
+// --- keeping it, to hear afterwards ----------------------------------------------------------------------------
+// The last 40 seconds of what arrived, each piece at the moment it would have sounded, gaps and all. Hearing your own
+// voice a quarter of a second late while you speak makes speaking hard and judging harder; hearing it afterwards does not.
+const KEEP_SECONDS = 40, kept = [];
+function playBack() {
+  if (!kept.length) { note('nothing has arrived to play back'); return; }
+  const first = kept[0].at, last = kept[kept.length - 1], seconds = last.at - first + last.samples.length / 48000;
+  const whole = ctx.createBuffer(1, Math.ceil(seconds * 48000) + 1, 48000), into = whole.getChannelData(0);
+  for (const piece of kept) { const from = Math.round((piece.at - first) * 48000); if (from >= 0 && from + piece.samples.length <= into.length) into.set(piece.samples, from); }
+  const source = ctx.createBufferSource(); source.buffer = whole; source.connect(ctx.destination); source.start();
+  note('playing back ' + seconds.toFixed(1) + ' s of what arrived (' + kept.length + ' pieces)');
+  window.playedBack = { seconds, pieces: kept.length, peak: into.reduce((a, b) => Math.max(a, Math.abs(b)), 0) };
+}
+
 // --- hearing it ----------------------------------------------------------------------------------------------
 function hear(s, frame, number) {
   if (!ctx || !('AudioDecoder' in window)) return;
@@ -164,13 +183,17 @@ function play(s, data) {
     else { const raw = new Float32Array(frames * (data.format === 'f32' ? data.numberOfChannels : 1)); data.copyTo(raw, { planeIndex: 0 }); const step = raw.length / frames; for (let i = 0; i < frames; i++) samples[i] = raw[i * step]; }
   }
   data.close();
-  const behind = Number($('buffer').value), now = ctx.currentTime;
+  const keeping = $('buffer').value === 'keep', behind = keeping ? 0.12 : Number($('buffer').value), now = ctx.currentTime;
   if (s.next < now + 0.005) {                   // nothing is waiting to be played: the first packet, or the sound ran dry
     if (s.started) s.dry++;
     s.next = now + behind; s.started = true;
   } else if (s.next > now + behind + 0.25) { s.dropped++; return; }     // a pile arrived at once after a stall: sound that late is worth nothing
-  const buffer = ctx.createBuffer(1, frames, rate); buffer.copyToChannel(samples, 0);
-  const source = ctx.createBufferSource(); source.buffer = buffer; source.connect(ctx.destination); source.start(s.next);
+  // Everything that would be played is also kept, with when it would have sounded, for "Play back".
+  kept.push({ at: s.next, samples }); while (kept.length && kept[0].at < s.next - KEEP_SECONDS) kept.shift();
+  if (!keeping) {
+    const buffer = ctx.createBuffer(1, frames, rate); buffer.copyToChannel(samples, 0);
+    const source = ctx.createBufferSource(); source.buffer = buffer; source.connect(ctx.destination); source.start(s.next);
+  }
   s.next += frames / rate;
 }
 
@@ -248,8 +271,9 @@ function stopSending() {
 
 $('send').onclick = async () => { begin(); if (sending) stopSending(); else await startSending(); };
 $('listen').onclick = async () => { begin(); await ctx.resume(); note('listening: the context is ' + ctx.state + (('AudioDecoder' in window) ? '' : '; this browser has no AudioDecoder, so it will count packets and play nothing')); $('listen').disabled = true; };
+$('back').onclick = async () => { begin(); await ctx.resume(); playBack(); };
 $('echo').onchange = () => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ echo: $('echo').checked })); if (began) note('send my own sound back to me: ' + $('echo').checked); };
-$('buffer').onchange = () => { if (began) note('playing ' + Math.round(Number($('buffer').value) * 1000) + ' ms behind from now on'); };
+$('buffer').onchange = () => { if (began) note($('buffer').value === 'keep' ? 'not playing what arrives from now on, only keeping it' : 'playing ' + Math.round(Number($('buffer').value) * 1000) + ' ms behind from now on'); };
 $('timing').onclick = () => {
   begin();
   const seconds = Number(new URLSearchParams(location.search).get('timing')) || 30;
