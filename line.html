@@ -63,6 +63,7 @@ function begin() {
   const c = navigator.connection;
   if (c) note('the browser says of the connection: ' + [c.type, c.effectiveType, c.downlink && c.downlink + ' Mbit/s down', c.rtt && c.rtt + ' ms there and back'].filter(Boolean).join(', '));
   note('this page is sender ' + me);
+  stayAwake();
   ctx = makeContext();
   setInterval(summaries, 10000);
 }

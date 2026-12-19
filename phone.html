@@ -65,6 +65,7 @@ function begin() {
     navigator.audioSession.onstatechange = () => note('the audio session is now ' + navigator.audioSession.state);
   }
   note(describeContext(ctx));
+  stayAwake();
   setInterval(() => {
     $('now').textContent = state() + '\n' + describeContext(ctx) + (stream ? '\n' + describeMicrophone(stream) : '');
     $('level').style.width = listening ? Math.max(0, Math.min(100, (listening.now() + 70) * 1.6)) + '%' : '0';

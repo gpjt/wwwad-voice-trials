@@ -18,7 +18,7 @@ they cancel sound that <em>a page</em> plays.</p>
 <ol>
   <li><strong>Loudspeakers, not headphones</strong>, in a fairly quiet room. (Run it once more with headphones if you like: it should then find nothing to cancel.)</li>
   <li>Press "Play the sound" and set the volume to where you would have it to hear people talking. Stop it.</li>
-  <li>Press "Run the trial", allow the microphone, and stay quiet for about a minute and a half. Nothing is recorded or sent anywhere.</li>
+  <li>Press "Run the trial", allow the microphone, and stay quiet for about two and a half minutes. Nothing is recorded or sent anywhere.</li>
   <li>"Copy the results".</li>
 </ol>
 <p>
@@ -58,14 +58,18 @@ const ROADS = [
       return () => { $('out').pause(); $('out').srcObject = null; a.close(); b.close(); };
   } },
 ];
+// Echo cancelling alone, then with each of the other two, then with both: the first run of this trial (19 December 2026)
+// found far more left over with all three on than with echo cancelling alone, and could not say which of the two did it.
 const MICROPHONES = [
   { name: 'everything off', asked: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } },
   { name: 'echo cancelling only', asked: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } },
-  { name: 'all three on, as a site would ask', asked: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
+  { name: 'echo cancelling and noise suppression', asked: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } },
+  { name: 'echo cancelling and automatic gain', asked: { echoCancellation: true, noiseSuppression: false, autoGainControl: true } },
+  { name: 'all three on', asked: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
 ];
 // For tests and for a quicker look: ?quiet=0.5&playing=2 shortens each part.
 const QUERY = new URLSearchParams(location.search);
-const QUIET_SECONDS = Number(QUERY.get('quiet')) || 1.5, EARLY_SECONDS = 1.5, PLAYING_SECONDS = Number(QUERY.get('playing')) || 6;
+const QUIET_SECONDS = Number(QUERY.get('quiet')) || 1.2, EARLY_SECONDS = 1.5, PLAYING_SECONDS = Number(QUERY.get('playing')) || 5.5;
 
 function doing(text) { $('doing').textContent = text; }
 
@@ -81,49 +85,55 @@ $('run').onclick = async () => {
   if (sample) { sample.stop(); sample = null; $('play').textContent = 'Play the sound'; }
   ctx = ctx || makeContext(); await ctx.resume();
   sayBrowser('Trial 1: echo');
+  await stayAwake();
   const results = [];
   try {
     for (const microphone of MICROPHONES) {
-      doing('Opening the microphone: ' + microphone.name + '…');
-      let stream;
-      try { stream = await openMicrophone(microphone.asked); }
-      catch (err) { say('microphone, ' + microphone.name + ': could not be opened (' + err.name + ': ' + err.message + ')'); continue; }
-      await ctx.resume();           // an iPhone may pause the context when the microphone opens
       say('');
       say('microphone asked for: ' + microphone.name);
-      say('  given: ' + describeMicrophone(stream));
-      say('  ' + describeContext(ctx));
-      const listening = meter(ctx, ctx.createMediaStreamSource(stream));
-      await sleep(600);             // let the microphone settle
+      let told = false;
       for (const road of ROADS) {
+        // The microphone is opened afresh for every measurement, so that each starts with an echo canceller that has
+        // heard nothing yet. In the first version it stayed open for all three ways of playing, and the second and
+        // third may have looked better only because the canceller had settled during the first.
+        doing(microphone.name + ', played through ' + road.name + ': opening the microphone…');
+        let stream;
+        try { stream = await openMicrophone(microphone.asked); }
+        catch (err) { say('  could not be opened (' + err.name + ': ' + err.message + ')'); break; }
+        await ctx.resume();         // an iPhone may pause the context when the microphone opens
+        if (!told) { say('  given: ' + describeMicrophone(stream)); say('  ' + describeContext(ctx)); told = true; }
+        const listening = meter(ctx, ctx.createMediaStreamSource(stream));
+        await sleep(600);           // let the microphone settle
         doing(microphone.name + ', played through ' + road.name + ': quiet…');
         const quiet = await listening.over(QUIET_SECONDS);
-        const sound = babble(ctx, EARLY_SECONDS + PLAYING_SECONDS + 1);
-        let stop;
+        const sound = babble(ctx, PLAYING_SECONDS + 1);
+        let stop = null;
         try { stop = await road.start(sound); }
-        catch (err) { say('  played through ' + road.name + ': could not be played (' + err.message + ')'); sound.stop(); continue; }
-        doing(microphone.name + ', played through ' + road.name + ': playing…');
-        const early = await listening.over(EARLY_SECONDS), late = await listening.over(PLAYING_SECONDS - EARLY_SECONDS);
-        sound.stop(); stop();
-        say('  played through ' + road.name + ': quiet ' + dB(quiet) + '; playing, first ' + EARLY_SECONDS + ' s ' + dB(early) + '; playing, after that ' + dB(late) +
-            '; above quiet by ' + (late - quiet).toFixed(1) + ' dB');
-        results.push({ microphone: microphone.name, cancelling: microphone.asked.echoCancellation, road: road.name, quiet, early, late });
-        await sleep(500);
+        catch (err) { say('  played through ' + road.name + ': could not be played (' + err.message + ')'); sound.stop(); }
+        if (stop) {
+          doing(microphone.name + ', played through ' + road.name + ': playing…');
+          const early = await listening.over(EARLY_SECONDS), late = await listening.over(PLAYING_SECONDS - EARLY_SECONDS);
+          sound.stop(); stop();
+          say('  played through ' + road.name + ': quiet ' + dB(quiet) + '; playing, first ' + EARLY_SECONDS + ' s ' + dB(early) + '; playing, after that ' + dB(late));
+          results.push({ microphone: microphone.name, cancelling: microphone.asked.echoCancellation, road: road.name, quiet, early, late });
+        }
+        listening.close(); closeMicrophone(stream);
+        await sleep(700);
       }
-      listening.close(); closeMicrophone(stream);
-      await sleep(400);
     }
-    // What it comes to: for each way of playing, how much quieter the sound came back with echo cancelling on.
+    // What it comes to: for each way of playing, how much quieter the sound came back than with everything off.
+    // (Not "above quiet": noise suppression makes the quiet itself quieter, so that is no fixed mark.)
     say('');
-    say('What it comes to (how much less of the played sound the microphone handed back, against "everything off"):');
+    say('What it comes to: how much less of the played sound the microphone handed back than with everything off,');
+    say('each measurement starting with the microphone newly opened. In dB: first ' + EARLY_SECONDS + ' s / after that.');
     for (const road of ROADS) {
       const off = results.find((r) => r.road === road.name && !r.cancelling);
       if (!off) continue;
       const heard = off.late - off.quiet >= 6;
-      if (!heard) say('  ' + road.name + ': with everything off the microphone barely heard the sound (' + (off.late - off.quiet).toFixed(1) + ' dB above quiet). Headphones, or the volume is low: nothing to judge by.');
+      say('  ' + road.name + (heard ? ' (with everything off, ' + dB(off.late) + ', ' + (off.late - off.quiet).toFixed(1) + ' dB above quiet):'
+        : ': with everything off the microphone barely heard the sound (' + (off.late - off.quiet).toFixed(1) + ' dB above quiet). Headphones, or the volume is low: nothing to judge by.'));
       for (const on of heard ? results.filter((r) => r.road === road.name && r.cancelling) : []) {
-        say('  ' + road.name + ', ' + on.microphone + ': ' + (off.late - on.late).toFixed(1) + ' dB less once settled (' + (off.early - on.early).toFixed(1) + ' dB less in the first ' + EARLY_SECONDS + ' s); what is left is ' +
-            (on.late - on.quiet).toFixed(1) + ' dB above quiet');
+        say('    ' + on.microphone + ': ' + (off.early - on.early).toFixed(1) + ' / ' + (off.late - on.late).toFixed(1) + ' less, leaving ' + dB(on.late));
       }
     }
     say('done');

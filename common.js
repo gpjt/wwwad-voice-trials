@@ -31,6 +31,12 @@ async function copyReport(button) {
   setTimeout(() => { button.textContent = 'Copy the results'; }, 2500);
 }
 
+// Keep the screen on while a trial runs: a phone that locks itself stops the page part-way. Says whether it could.
+async function stayAwake() {
+  try { await navigator.wakeLock.request('screen'); say('the screen is being kept on'); }
+  catch (err) { say('the screen could not be kept on (' + (err && err.name) + '): keep it awake by hand'); }
+}
+
 // --- sound ---------------------------------------------------------------------------------------------------
 // 48 kHz is what Opus works at. Asking for it saves resampling, and makes every device do the same thing.
 function makeContext() {
