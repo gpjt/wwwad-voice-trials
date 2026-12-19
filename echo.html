@@ -30,6 +30,9 @@ they cancel sound that <em>a page</em> plays.</p>
 <p><strong>The second trial</strong> (about three minutes, the same conditions) asks what the first could not: with the
 microphone left open, as a site would leave it, does the start of each new burst of sound get through, or only the
 very first? It also tells echo from other noise in the room, by whether what the microphone heard rose and fell with the sound.</p>
+<p><strong>Both trials give you time to leave the room.</strong> Press the button and allow the microphone if asked. It
+pings, waits 15 seconds, pings again and starts; when it has finished it pings three times. An empty room with the door
+shut is the best there is.</p>
 <p id="doing"></p>
 <pre id="log"></pre>
 <audio id="out"></audio>
@@ -77,6 +80,27 @@ const QUIET_SECONDS = Number(QUERY.get('quiet')) || 1.2, EARLY_SECONDS = 1.5, PL
 
 function doing(text) { $('doing').textContent = text; }
 
+// Before either trial: ask for the microphone now, while someone is there to allow it, and let go of it again. Then
+// a ping, time to leave the room and shut the door, and a second ping as the trial begins. False if there is no microphone.
+const LEAVE_SECONDS = QUERY.has('wait') ? Number(QUERY.get('wait')) : 15;
+async function timeToLeave() {
+  if (!QUERY.get('self')) {
+    try { closeMicrophone(await openMicrophone({ echoCancellation: true, noiseSuppression: true, autoGainControl: true })); }
+    catch (err) { say('the microphone could not be opened (' + err.name + ': ' + err.message + ')'); doing('The microphone could not be opened.'); return false; }
+  }
+  await ctx.resume();
+  await ping(ctx, 1);
+  for (let left = LEAVE_SECONDS; left > 0; left--) { doing('Starting in ' + left + ' s: time to leave the room and shut the door. It pings again as it starts, and three times when it has finished.'); await sleep(1000); }
+  await ping(ctx, 1);
+  await sleep(600);                 // let the ping die away before anything is measured
+  say('began ' + LEAVE_SECONDS + ' s after the button was pressed');
+  return true;
+}
+async function finished() {
+  doing('Done. "Copy the results" and paste them where they are wanted.');
+  await sleep(500); await ping(ctx, 3);
+}
+
 $('play').onclick = () => {
   if (sample) { sample.stop(); sample = null; $('play').textContent = 'Play the sound'; return; }
   ctx = ctx || makeContext(); ctx.resume();
@@ -100,6 +124,7 @@ $('bursts').onclick = async () => {
   ctx = ctx || makeContext(); await ctx.resume();
   sayBrowser('Trial 1b: echo, in bursts with the microphone left open');
   await stayAwake();
+  if (!(await timeToLeave())) { $('run').disabled = $('bursts').disabled = $('play').disabled = false; return; }
   say('each burst is ' + BURST + ' s. Levels are the microphone\'s, in dB. "follows" is how closely it rose and fell with the sound: near 1 is echo, near 0 is something else.');
   try {
     for (const run of BURST_RUNS) {
@@ -137,18 +162,19 @@ $('bursts').onclick = async () => {
       await sleep(700);
     }
     say('done');
-    doing('Done. "Copy the results" and paste them where they are wanted.');
+    await finished();
   } catch (err) { say('stopped: ' + err.name + ': ' + err.message); doing('It stopped: ' + err.message); }
   $('run').disabled = $('bursts').disabled = $('play').disabled = false;
   window.trialDone = true;
 };
 
 $('run').onclick = async () => {
-  $('run').disabled = true; $('play').disabled = true;
+  $('run').disabled = $('bursts').disabled = $('play').disabled = true;
   if (sample) { sample.stop(); sample = null; $('play').textContent = 'Play the sound'; }
   ctx = ctx || makeContext(); await ctx.resume();
   sayBrowser('Trial 1: echo');
   await stayAwake();
+  if (!(await timeToLeave())) { $('run').disabled = $('bursts').disabled = $('play').disabled = false; return; }
   const results = [];
   try {
     for (const microphone of MICROPHONES) {
@@ -200,11 +226,11 @@ $('run').onclick = async () => {
       }
     }
     say('done');
-    doing('Done. "Copy the results" and paste them where they are wanted.');
+    await finished();
   } catch (err) {
     say('stopped: ' + err.name + ': ' + err.message); doing('It stopped: ' + err.message);
   }
-  $('run').disabled = false; $('play').disabled = false;
+  $('run').disabled = $('bursts').disabled = $('play').disabled = false;
   window.trialDone = true;
 };
 </script>

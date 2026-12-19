@@ -102,6 +102,16 @@ function tune(ctx, seconds, level = 0.5) {
   return { out, stop() { try { note.stop(); } catch (err) { /* stopped already */ } out.disconnect(); } };
 }
 
+// A ping, to be heard from the next room: n short high notes. Comes back when the last has ended.
+async function ping(ctx, n = 1) {
+  for (let i = 0; i < n; i++) {
+    const note = ctx.createOscillator(), loud = ctx.createGain(), t = ctx.currentTime;
+    note.frequency.value = 1320; loud.gain.setValueAtTime(0, t); loud.gain.linearRampToValueAtTime(0.6, t + 0.01); loud.gain.setValueAtTime(0.6, t + 0.2); loud.gain.linearRampToValueAtTime(0, t + 0.25);
+    note.connect(loud); loud.connect(ctx.destination); note.start(t); note.stop(t + 0.3);
+    await sleep(400);
+  }
+}
+
 // --- the microphone ------------------------------------------------------------------------------------------
 // asked: { echoCancellation, noiseSuppression, autoGainControl }, each true or false. One channel.
 async function openMicrophone(asked) {
