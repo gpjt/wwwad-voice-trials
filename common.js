@@ -133,4 +133,29 @@ function meter(ctx, node) {
     close() { try { node.disconnect(analyser); } catch (err) { /* gone already */ } },
   };
 }
+// Listen to two things at once for a while: what is being played (a meter on it) and what the microphone hands back.
+// parts: how long each stretch is, in seconds. Returns the microphone's level over each stretch, and how closely its
+// loudness followed the played sound's from moment to moment, from 0 (not at all: whatever it heard was not the
+// sound) to 1 (exactly). The sound takes a while to get out of the loudspeaker and back, so the two are compared at
+// every delay up to 0.6 s and the best is taken.
+async function follow(microphone, played, parts) {
+  const STEP = 20, mine = [], theirs = [], began = performance.now(), levels = [];
+  let from = 0;
+  for (const part of parts) {
+    const until = performance.now() + part * 1000;
+    while (performance.now() < until) { mine.push(Math.pow(10, microphone.now() / 20)); theirs.push(Math.pow(10, played.now() / 20)); await sleep(STEP); }
+    const some = mine.slice(from); from = mine.length;
+    levels.push(10 * Math.log10(some.reduce((a, b) => a + b * b, 0) / some.length + 1e-12));
+  }
+  const step = (performance.now() - began) / mine.length;      // timers run late: what a step really was
+  let best = 0;
+  for (let lag = 0; lag * step <= 600 && lag < mine.length - 20; lag++) {
+    const n = mine.length - lag; let sa = 0, sb = 0;
+    for (let i = 0; i < n; i++) { sa += theirs[i]; sb += mine[i + lag]; }
+    const ma = sa / n, mb = sb / n; let ab = 0, aa = 0, bb = 0;
+    for (let i = 0; i < n; i++) { const a = theirs[i] - ma, b = mine[i + lag] - mb; ab += a * b; aa += a * a; bb += b * b; }
+    if (aa > 0 && bb > 0) best = Math.max(best, ab / Math.sqrt(aa * bb));
+  }
+  return { levels, follows: best };
+}
 const dB = (v) => (v <= -119 ? 'silent' : v.toFixed(1) + ' dB');

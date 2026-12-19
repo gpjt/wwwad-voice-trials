@@ -8,6 +8,7 @@ site, and none of it is meant to last.
 | Page | The question | How |
 |---|---|---|
 | `echo.html` | Does a browser's echo cancelling cover sound that a page plays itself? | Measured: about two and a half minutes, loudspeakers on, room quiet |
+| `echo.html`, second button | With the microphone left open, does the start of each new burst of sound get through, or only the first? | Measured: about three minutes, the same conditions |
 | `phone.html` | What does a phone do to the sound a page is playing when the page opens the microphone? | By ear, with and without a headset |
 | `line.html` | How badly does sound stall when it is sent over a WebSocket on a poor connection? | Counted and heard, on the connection in question |
 
