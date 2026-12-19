@@ -113,6 +113,7 @@ $('mic').onclick = async () => {
     try { navigator.audioSession.type = $('session').value; note('audio session asked to be "' + $('session').value + '"'); }
     catch (err) { note('audio session could not be set: ' + err.message); }
   }
+  note('asking the browser for the microphone…');
   try { stream = await openMicrophone(asked); }
   catch (err) { note('the microphone could not be opened: ' + err.name + ': ' + err.message); return; }
   $('mic').textContent = 'Microphone off'; $('mic').classList.add('on');

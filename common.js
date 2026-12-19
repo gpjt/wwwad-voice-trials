@@ -117,7 +117,12 @@ async function ping(ctx, n = 1) {
 // --- the microphone ------------------------------------------------------------------------------------------
 // asked: { echoCancellation, noiseSuppression, autoGainControl }, each true or false. One channel.
 async function openMicrophone(asked) {
-  return navigator.mediaDevices.getUserMedia({ audio: { ...asked, channelCount: 1 }, video: false });
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('this page has no way to ask for a microphone (is the address https?)');
+  // A browser that neither allows nor refuses says nothing at all, and the page looks dead. Say so after a while.
+  const waiting = setTimeout(() => say('  …no answer from the browser about the microphone after 8 s. Look for a question from the browser, on the page or in the address bar; ' +
+    'then the site\'s own permission for the microphone, and the phone\'s permission for this browser.'), 8000);
+  try { return await navigator.mediaDevices.getUserMedia({ audio: { ...asked, channelCount: 1 }, video: false }); }
+  finally { clearTimeout(waiting); }
 }
 function closeMicrophone(stream) { if (stream) for (const track of stream.getTracks()) track.stop(); }
 // What the browser says it gave, which is not always what was asked for.
