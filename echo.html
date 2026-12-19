@@ -86,7 +86,7 @@ const LEAVE_SECONDS = QUERY.has('wait') ? Number(QUERY.get('wait')) : 15;
 async function timeToLeave() {
   if (!QUERY.get('self')) {
     try { closeMicrophone(await openMicrophone({ echoCancellation: true, noiseSuppression: true, autoGainControl: true })); }
-    catch (err) { say('the microphone could not be opened (' + err.name + ': ' + err.message + ')'); doing('The microphone could not be opened.'); return false; }
+    catch (err) { say('the microphone could not be opened (' + err.name + ': ' + err.message + ')'); doing('The browser refused the microphone (' + err.message + '). Check the browser\'s own setting for microphones, this site among its blocked sites, and the phone\'s or computer\'s permission for this browser. Then reload.'); return false; }
   }
   await ctx.resume();
   await ping(ctx, 1);

@@ -37,6 +37,7 @@ earpiece. If a site's rain and music did that whenever voice was switched on, it
   <label><input type="checkbox" id="agc" checked> automatic gain</label>
   <label id="sessionBox" hidden>audio session <select id="session"><option>auto</option><option>playback</option><option>play-and-record</option><option>ambient</option><option>transient</option></select></label>
 </p>
+<p id="warn" hidden style="background:#8a1c1c;color:#fff;padding:0.7em;border-radius:8px"></p>
 <div id="now"></div>
 <div id="level"></div>
 <p><strong>Now using:</strong>
@@ -115,7 +116,8 @@ $('mic').onclick = async () => {
   }
   note('asking the browser for the microphone…');
   try { stream = await openMicrophone(asked); }
-  catch (err) { note('the microphone could not be opened: ' + err.name + ': ' + err.message); return; }
+  catch (err) { note('the microphone could not be opened: ' + err.name + ': ' + err.message); $('warn').textContent = 'The browser refused the microphone (' + err.name + ': ' + err.message + '). Check, in this order: the browser\'s own setting for microphones, this site among its blocked sites, and the phone\'s or computer\'s permission for this browser. Then reload.'; $('warn').hidden = false; return; }
+  $('warn').hidden = true;
   $('mic').textContent = 'Microphone off'; $('mic').classList.add('on');
   note('MICROPHONE ON, asked for ' + JSON.stringify(asked));
   note('  given: ' + describeMicrophone(stream));

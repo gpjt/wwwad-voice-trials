@@ -13,6 +13,7 @@
   pre { background: #fff; border: 1px solid #ccc; padding: 0.7em; overflow: auto; max-height: 55vh; font: 12.5px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
   #now { font: 13px/1.4 ui-monospace, monospace; background: #eef; padding: 0.5em; white-space: pre-wrap; }
   h2 { font-size: 1.1em; margin-top: 1.4em; }
+  [hidden] { display: none !important; }
 </style>
 <p><a href="./">&larr; the trials</a></p>
 <h1>Trial 3: a poor connection</h1>
@@ -41,6 +42,7 @@ sending your own sound back to yourself may howl.</p>
   <button id="listen" class="plain">Listen only</button>
   <button id="copy" class="plain">Copy the results</button>
 </p>
+<p id="warn" hidden style="background:#8a1c1c;color:#fff;padding:0.7em;border-radius:8px"></p>
 <pre id="log"></pre>
 <script src="common.js"></script>
 <script>
@@ -196,7 +198,8 @@ async function startSending() {
   let stream = null, source;
   if (what === 'microphone') {
     try { stream = await openMicrophone({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }); }
-    catch (err) { note('the microphone could not be opened: ' + err.name + ': ' + err.message); return; }
+    catch (err) { note('the microphone could not be opened: ' + err.name + ': ' + err.message); $('warn').textContent = 'The browser refused the microphone (' + err.name + ': ' + err.message + '). Check, in this order: the browser\'s own setting for microphones, this site among its blocked sites, and the phone\'s or computer\'s permission for this browser. Then reload.'; $('warn').hidden = false; return; }
+    $('warn').hidden = true;
     await ctx.resume();
     note('microphone: ' + describeMicrophone(stream));
     source = { out: ctx.createMediaStreamSource(stream), stop() { this.out.disconnect(); } };
