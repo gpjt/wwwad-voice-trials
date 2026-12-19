@@ -117,6 +117,7 @@ const BURST_RUNS = [
   { microphone: MICROPHONES[4], road: ROADS[2] },      // the loop first, so that Web Audio is not always the first thing measured
   { microphone: MICROPHONES[4], road: ROADS[0] },
   { microphone: MICROPHONES[1], road: ROADS[0] },
+  { microphone: MICROPHONES[0], road: ROADS[0], gaps: [2, 1] },    // last, with nothing cancelled: how loud the sound is at the microphone, and what "follows" reads for a plain echo
 ];
 $('bursts').onclick = async () => {
   $('run').disabled = $('bursts').disabled = $('play').disabled = true;
@@ -125,14 +126,16 @@ $('bursts').onclick = async () => {
   sayBrowser('Trial 1b: echo, in bursts with the microphone left open');
   await stayAwake();
   if (!(await timeToLeave())) { $('run').disabled = $('bursts').disabled = $('play').disabled = false; return; }
-  say('each burst is ' + BURST + ' s. Levels are the microphone\'s, in dB. "follows" is how closely it rose and fell with the sound: near 1 is echo, near 0 is something else.');
+  say('each burst is ' + BURST + ' s. Levels are the microphone\'s, in dB. "follows" is how closely it rose and fell with the sound: near 1 is echo, under about 0.4 is not.');
+  say('(0.00 is the microphone going the other way: quieter while the sound plays, and back up in its pauses.)');
   try {
     for (const run of BURST_RUNS) {
       say('');
       say('microphone: ' + run.microphone.name + '; played through ' + run.road.name);
       doing('Opening the microphone…');
       let stream = null, heard;
-      const sound = babble(ctx, GAPS.reduce((a, b) => a + b, 0) + GAPS.length * (BURST + 0.5) + 5), gate = ctx.createGain(), played = meter(ctx, gate);
+      const gaps = run.gaps || GAPS;
+      const sound = babble(ctx, gaps.reduce((a, b) => a + b, 0) + gaps.length * (BURST + 0.5) + 5), gate = ctx.createGain(), played = meter(ctx, gate);
       gate.gain.value = 0; sound.out.connect(gate);
       if (QUERY.get('self')) {       // a check of the page itself: the "microphone" is the sound, a little late and a little quieter
         const late = ctx.createDelay(1), quieter = ctx.createGain(); late.delayTime.value = 0.13; quieter.gain.value = 0.2; gate.connect(late); late.connect(quieter); heard = quieter;
@@ -148,7 +151,7 @@ $('bursts').onclick = async () => {
       let stop;
       try { stop = await run.road.start({ out: gate }); }
       catch (err) { say('  could not be played (' + err.message + ')'); sound.stop(); closeMicrophone(stream); continue; }
-      for (const gap of GAPS) {
+      for (const gap of gaps) {
         doing(run.microphone.name + ', ' + run.road.name + ': ' + gap + ' s of quiet…');
         await sleep(300);           // the tail of the last burst
         const quiet = await listening.over(Math.max(0.2, gap - 0.3));

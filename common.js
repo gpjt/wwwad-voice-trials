@@ -14,6 +14,8 @@ function say(line) {
 }
 function stamp() { return new Date().toTimeString().slice(0, 8); }
 function sayBrowser(title) {
+  reportLines.length = 0;            // each run's results stand alone: the first version added them to the last run's
+  if ($('log')) $('log').textContent = '';
   say('== ' + title + ', ' + new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC');
   say('browser: ' + navigator.userAgent);
   say('has: AudioEncoder ' + ('AudioEncoder' in window) + ', AudioDecoder ' + ('AudioDecoder' in window) + ', AudioWorklet ' + ('AudioWorkletNode' in window) +
@@ -64,7 +66,7 @@ function babble(ctx, seconds, level = 0.9) {
   const out = ctx.createGain(); out.gain.value = 0;
   const buzz = ctx.createOscillator(); buzz.type = 'sawtooth';
   const low = ctx.createBiquadFilter(), high = ctx.createBiquadFilter(), highGain = ctx.createGain(), sum = ctx.createGain();
-  low.type = high.type = 'bandpass'; low.Q.value = 4; high.Q.value = 6; highGain.gain.value = 0.7; sum.gain.value = 3;
+  low.type = high.type = 'bandpass'; low.Q.value = 4; high.Q.value = 6; highGain.gain.value = 0.7; sum.gain.value = 2.1;      // 3 until 19 December 2026, which went over full scale at its peaks (1.38) and was clipped
   buzz.connect(low); buzz.connect(high); low.connect(sum); high.connect(highGain); highGain.connect(sum); sum.connect(out);
   const vowels = [[730, 1090], [270, 2290], [300, 870], [530, 1840], [570, 840], [440, 1020], [390, 1990]];
   const random = seeded(20261219);
