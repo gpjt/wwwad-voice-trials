@@ -1,0 +1,137 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trial 1: echo</title>
+<style>
+  body { font: 17px/1.45 system-ui, sans-serif; max-width: 46em; margin: 1.2em auto; padding: 0 1em; color: #222; background: #fafaf7; }
+  button { font: inherit; padding: 0.7em 1em; margin: 0.3em 0.3em 0.3em 0; border-radius: 8px; border: 1px solid #23395d; background: #23395d; color: #fff; }
+  button.plain { background: #fff; color: #23395d; }
+  button:disabled { opacity: 0.5; }
+  pre { background: #fff; border: 1px solid #ccc; padding: 0.7em; overflow: auto; max-height: 60vh; font: 12.5px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
+  #doing { font-weight: 600; min-height: 1.5em; }
+</style>
+<p><a href="./">&larr; the trials</a></p>
+<h1>Trial 1: echo</h1>
+<p>With voice chat, a visitor's loudspeaker plays other people's voices while their microphone is open. If the microphone
+hands that sound back, everyone hears themselves a moment late. Browsers cancel echo for calls. The question is whether
+they cancel sound that <em>a page</em> plays.</p>
+<ol>
+  <li><strong>Loudspeakers, not headphones</strong>, in a fairly quiet room. (Run it once more with headphones if you like: it should then find nothing to cancel.)</li>
+  <li>Press "Play the sound" and set the volume to where you would have it to hear people talking. Stop it.</li>
+  <li>Press "Run the trial", allow the microphone, and stay quiet for about a minute and a half. Nothing is recorded or sent anywhere.</li>
+  <li>"Copy the results".</li>
+</ol>
+<p>
+  <button id="play" class="plain">Play the sound</button>
+  <button id="run">Run the trial</button>
+  <button id="copy" class="plain">Copy the results</button>
+</p>
+<p id="doing"></p>
+<pre id="log"></pre>
+<audio id="out"></audio>
+<script src="common.js"></script>
+<script>
+'use strict';
+let ctx = null, sample = null;
+
+// Three ways for a page to play a sound. The second and third are tried because a browser's echo canceller may know
+// about sound that leaves by one road and not by another.
+const ROADS = [
+  { name: 'Web Audio, straight out', async start(sound) { sound.out.connect(ctx.destination); return () => {}; } },
+  { name: 'an <audio> element', async start(sound) {
+      const feed = ctx.createMediaStreamDestination(); sound.out.connect(feed);
+      $('out').srcObject = feed.stream; await $('out').play();
+      return () => { $('out').pause(); $('out').srcObject = null; };
+  } },
+  { name: 'a loop of WebRTC', async start(sound) {
+      // The sound goes into one end of a call that this page makes to itself, and is played as it comes out of the other.
+      if (!('RTCPeerConnection' in window)) throw new Error('no RTCPeerConnection here');
+      const feed = ctx.createMediaStreamDestination(); sound.out.connect(feed);
+      const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+      a.onicecandidate = (e) => { if (e.candidate) b.addIceCandidate(e.candidate); };
+      b.onicecandidate = (e) => { if (e.candidate) a.addIceCandidate(e.candidate); };
+      const arrived = new Promise((done) => { b.ontrack = (e) => done(e.streams[0] || new MediaStream([e.track])); });
+      for (const track of feed.stream.getTracks()) a.addTrack(track, feed.stream);
+      const offer = await a.createOffer(); await a.setLocalDescription(offer); await b.setRemoteDescription(offer);
+      const answer = await b.createAnswer(); await b.setLocalDescription(answer); await a.setRemoteDescription(answer);
+      $('out').srcObject = await arrived; await $('out').play();
+      return () => { $('out').pause(); $('out').srcObject = null; a.close(); b.close(); };
+  } },
+];
+const MICROPHONES = [
+  { name: 'everything off', asked: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } },
+  { name: 'echo cancelling only', asked: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } },
+  { name: 'all three on, as a site would ask', asked: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
+];
+// For tests and for a quicker look: ?quiet=0.5&playing=2 shortens each part.
+const QUERY = new URLSearchParams(location.search);
+const QUIET_SECONDS = Number(QUERY.get('quiet')) || 1.5, EARLY_SECONDS = 1.5, PLAYING_SECONDS = Number(QUERY.get('playing')) || 6;
+
+function doing(text) { $('doing').textContent = text; }
+
+$('play').onclick = () => {
+  if (sample) { sample.stop(); sample = null; $('play').textContent = 'Play the sound'; return; }
+  ctx = ctx || makeContext(); ctx.resume();
+  sample = babble(ctx, 120); sample.out.connect(ctx.destination); $('play').textContent = 'Stop the sound';
+};
+$('copy').onclick = () => copyReport($('copy'));
+
+$('run').onclick = async () => {
+  $('run').disabled = true; $('play').disabled = true;
+  if (sample) { sample.stop(); sample = null; $('play').textContent = 'Play the sound'; }
+  ctx = ctx || makeContext(); await ctx.resume();
+  sayBrowser('Trial 1: echo');
+  const results = [];
+  try {
+    for (const microphone of MICROPHONES) {
+      doing('Opening the microphone: ' + microphone.name + '…');
+      let stream;
+      try { stream = await openMicrophone(microphone.asked); }
+      catch (err) { say('microphone, ' + microphone.name + ': could not be opened (' + err.name + ': ' + err.message + ')'); continue; }
+      await ctx.resume();           // an iPhone may pause the context when the microphone opens
+      say('');
+      say('microphone asked for: ' + microphone.name);
+      say('  given: ' + describeMicrophone(stream));
+      say('  ' + describeContext(ctx));
+      const listening = meter(ctx, ctx.createMediaStreamSource(stream));
+      await sleep(600);             // let the microphone settle
+      for (const road of ROADS) {
+        doing(microphone.name + ', played through ' + road.name + ': quiet…');
+        const quiet = await listening.over(QUIET_SECONDS);
+        const sound = babble(ctx, EARLY_SECONDS + PLAYING_SECONDS + 1);
+        let stop;
+        try { stop = await road.start(sound); }
+        catch (err) { say('  played through ' + road.name + ': could not be played (' + err.message + ')'); sound.stop(); continue; }
+        doing(microphone.name + ', played through ' + road.name + ': playing…');
+        const early = await listening.over(EARLY_SECONDS), late = await listening.over(PLAYING_SECONDS - EARLY_SECONDS);
+        sound.stop(); stop();
+        say('  played through ' + road.name + ': quiet ' + dB(quiet) + '; playing, first ' + EARLY_SECONDS + ' s ' + dB(early) + '; playing, after that ' + dB(late) +
+            '; above quiet by ' + (late - quiet).toFixed(1) + ' dB');
+        results.push({ microphone: microphone.name, cancelling: microphone.asked.echoCancellation, road: road.name, quiet, early, late });
+        await sleep(500);
+      }
+      listening.close(); closeMicrophone(stream);
+      await sleep(400);
+    }
+    // What it comes to: for each way of playing, how much quieter the sound came back with echo cancelling on.
+    say('');
+    say('What it comes to (how much less of the played sound the microphone handed back, against "everything off"):');
+    for (const road of ROADS) {
+      const off = results.find((r) => r.road === road.name && !r.cancelling);
+      if (!off) continue;
+      const heard = off.late - off.quiet >= 6;
+      if (!heard) say('  ' + road.name + ': with everything off the microphone barely heard the sound (' + (off.late - off.quiet).toFixed(1) + ' dB above quiet). Headphones, or the volume is low: nothing to judge by.');
+      for (const on of heard ? results.filter((r) => r.road === road.name && r.cancelling) : []) {
+        say('  ' + road.name + ', ' + on.microphone + ': ' + (off.late - on.late).toFixed(1) + ' dB less once settled (' + (off.early - on.early).toFixed(1) + ' dB less in the first ' + EARLY_SECONDS + ' s); what is left is ' +
+            (on.late - on.quiet).toFixed(1) + ' dB above quiet');
+      }
+    }
+    say('done');
+    doing('Done. "Copy the results" and paste them where they are wanted.');
+  } catch (err) {
+    say('stopped: ' + err.name + ': ' + err.message); doing('It stopped: ' + err.message);
+  }
+  $('run').disabled = false; $('play').disabled = false;
+  window.trialDone = true;
+};
+</script>

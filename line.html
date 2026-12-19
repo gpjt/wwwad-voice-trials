@@ -1,0 +1,261 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trial 3: a poor connection</title>
+<style>
+  body { font: 17px/1.45 system-ui, sans-serif; max-width: 46em; margin: 1.2em auto; padding: 0 1em; color: #222; background: #fafaf7; }
+  button { font: inherit; padding: 0.7em 1em; margin: 0.3em 0.3em 0.3em 0; border-radius: 8px; border: 1px solid #23395d; background: #23395d; color: #fff; }
+  button.plain { background: #fff; color: #23395d; }
+  button.on { background: #8a1c1c; border-color: #8a1c1c; }
+  button:disabled { opacity: 0.5; }
+  label { display: inline-block; margin: 0.2em 0.9em 0.2em 0; }
+  select { font: inherit; }
+  pre { background: #fff; border: 1px solid #ccc; padding: 0.7em; overflow: auto; max-height: 55vh; font: 12.5px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
+  #now { font: 13px/1.4 ui-monospace, monospace; background: #eef; padding: 0.5em; white-space: pre-wrap; }
+  h2 { font-size: 1.1em; margin-top: 1.4em; }
+</style>
+<p><a href="./">&larr; the trials</a></p>
+<h1>Trial 3: a poor connection</h1>
+<p>Voice would travel over the same kind of connection as chat does, which delivers everything, in order, however long
+that takes. On a good connection that is fine. On a poor one, one lost packet holds up all the sound behind it. This
+page sends sound through the server and back, counts how late each piece arrives, and lets you hear it.</p>
+<p>Do it on the connection you want to know about: a phone on mobile data, somewhere the signal is middling, is the
+real trial. Keep the screen on. A good connection first, for something to compare with.</p>
+<div id="now">not connected</div>
+
+<h2>A. Timing only (any phone, no microphone, no sound)</h2>
+<p>The server sends this page a packet the size of a piece of speech 25 times a second, for 30 seconds.</p>
+<p><button id="timing">Run for 30 seconds</button></p>
+
+<h2>B. Sound</h2>
+<p>One device on its own: tick "send my own sound back to me", choose the tune, "Start sending", and listen.
+Two devices: open this page on both, send from one and listen on the other. With the microphone and no headset,
+sending your own sound back to yourself may howl.</p>
+<p>
+  <label>send <select id="what"><option value="tune">the tune</option><option value="babble">the babble</option><option value="microphone">my microphone</option></select></label>
+  <label><input type="checkbox" id="echo"> send my own sound back to me</label>
+  <label>play what arrives <select id="buffer"><option value="0.06">60 ms behind</option><option value="0.12" selected>120 ms behind</option><option value="0.2">200 ms behind</option><option value="0.4">400 ms behind</option></select></label>
+</p>
+<p>
+  <button id="send">Start sending</button>
+  <button id="listen" class="plain">Listen only</button>
+  <button id="copy" class="plain">Copy the results</button>
+</p>
+<pre id="log"></pre>
+<script src="common.js"></script>
+<script>
+'use strict';
+// A packet of sound, as this page sends it: 'S', who sent it (2 bytes), its number (4), when it was sent in the
+// sender's own milliseconds (4), then one 20 ms frame of Opus. 'E' and who: that sender has stopped.
+// 'T', number (4), when sent in the server's milliseconds (4), padding: a timing packet, from the server.
+const HEAD = 11, FRAME = 960;
+const BUFFERS = [60, 120, 200, 400];          // how far behind a listener might play, in ms: how many packets would be too late for each
+const me = 1 + Math.floor(Math.random() * 65534);
+let ws = null, here = 0, ctx = null, began = false;
+let sending = null;                            // { source, node, encoder, stream, number }
+const streams = new Map();                     // who (or 'timing') -> what has arrived from them
+let sentPackets = 0, sentBytes = 0;
+
+function note(line) { say(stamp() + '  ' + line); }
+function begin() {
+  if (began) return; began = true;
+  sayBrowser('Trial 3: a poor connection');
+  const c = navigator.connection;
+  if (c) note('the browser says of the connection: ' + [c.type, c.effectiveType, c.downlink && c.downlink + ' Mbit/s down', c.rtt && c.rtt + ' ms there and back'].filter(Boolean).join(', '));
+  note('this page is sender ' + me);
+  ctx = makeContext();
+  setInterval(summaries, 10000);
+}
+
+// --- the connection ------------------------------------------------------------------------------------------
+function connect() {
+  ws = new WebSocket(new URL('ws', location.href).href.replace(/^http/, 'ws'));
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { if (began) note('connected'); ws.send(JSON.stringify({ echo: $('echo').checked })); show(); };
+  ws.onclose = (e) => { if (began) note('THE CONNECTION CLOSED (code ' + e.code + '); trying again in a second'); ws = null; show(); setTimeout(connect, 1000); };
+  ws.onmessage = (e) => {
+    if (typeof e.data === 'string') {
+      const told = JSON.parse(e.data);
+      if ('here' in told) { here = told.here; show(); }
+      if (told.up) note('as the server saw my packets arrive: ' + told.up.packets + ' packets; gap between them (ms): median ' + told.up.median_ms + ', 95th ' + told.up.p95_ms + ', 99th ' + told.up.p99_ms +
+        ', longest ' + told.up.max_ms + '; gaps over 100 ms: ' + told.up.over_100ms + ', over 200: ' + told.up.over_200ms + ', over 500: ' + told.up.over_500ms);
+      return;
+    }
+    arrived(new Uint8Array(e.data), performance.now());
+  };
+}
+function show() {
+  $('now').textContent = (ws && ws.readyState === 1 ? 'connected; ' + here + (here === 1 ? ' page here (this one)' : ' pages here') : 'not connected') +
+    (sending ? '\nsending ' + sending.what + ': ' + sentPackets + ' packets, ' + Math.round(sentBytes * 8 / 1000) + ' kbit so far' : '') +
+    [...streams.values()].map((s) => '\n' + s.name + ': ' + s.all.length + ' packets').join('');
+}
+setInterval(show, 1000);
+
+// --- what arrives --------------------------------------------------------------------------------------------
+function streamFor(key, name) {
+  let s = streams.get(key);
+  if (!s) { s = { name, all: [], since: 0, least: Infinity, last: null, next: 0, started: false, dry: 0, dropped: 0, missing: 0, lastNumber: null, thereAndBack: [], decoder: null }; streams.set(key, s); if (began) note('first packet of ' + name); }
+  return s;
+}
+function arrived(bytes, now) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), kind = bytes[0];
+  if (kind === 0x54) {                          // 'T': timing
+    const s = streamFor('timing', 'timing packets');
+    took(s, view.getUint32(1), view.getUint32(5), now);
+  } else if (kind === 0x53) {                   // 'S': sound
+    const who = view.getUint16(1), s = streamFor(who, who === me ? 'my own sound, back from the server' : 'sound from sender ' + who);
+    const sent = view.getUint32(7);
+    took(s, view.getUint32(3), sent, now);
+    if (who === me) s.thereAndBack.push(now - sent);
+    hear(s, bytes.subarray(HEAD), view.getUint32(3));
+  } else if (kind === 0x45) {                   // 'E': that sender stopped
+    const s = streams.get(view.getUint16(1));
+    if (s) { s.started = false; s.last = null; }
+  }
+}
+// One packet of a stream: how long it took against the quickest so far is how late it was.
+function took(s, number, sent, now) {
+  if (s.lastNumber !== null && number > s.lastNumber + 1) s.missing += number - s.lastNumber - 1;
+  s.lastNumber = number;
+  const journey = now - sent;                   // the two clocks differ by an unknown amount, the same for every packet
+  s.least = Math.min(s.least, journey);
+  s.all.push({ journey, gap: s.last === null ? null : now - s.last });
+  s.last = now;
+}
+function summary(s, from) {
+  const some = s.all.slice(from);
+  if (!some.length) return null;
+  const late = some.map((x) => x.journey - s.least).sort((a, b) => a - b), gaps = some.map((x) => x.gap).filter((g) => g !== null).sort((a, b) => a - b);
+  const at = (list, share) => (list.length ? Math.round(list[Math.min(list.length - 1, Math.floor(share * list.length))]) : '-');
+  return some.length + ' packets; how late (ms): median ' + at(late, 0.5) + ', 95th ' + at(late, 0.95) + ', 99th ' + at(late, 0.99) + ', worst ' + at(late, 1) +
+    '; longest wait between two: ' + at(gaps, 1) + ' ms; too late to play, if playing ' +
+    BUFFERS.map((b) => { const n = late.filter((l) => l > b).length; return b + ' ms behind: ' + n + ' (' + (100 * n / late.length).toFixed(1) + '%)'; }).join(', ');
+}
+function summaries(whole) {
+  for (const s of streams.values()) {
+    const text = summary(s, whole ? 0 : s.since);
+    if (!text) continue;
+    note((whole ? 'IN ALL, ' : '') + s.name + ': ' + text + (s.missing ? '; MISSING ' + s.missing : '') +
+      (s.decoder ? '; as played: ran dry ' + s.dry + ' times, thrown away as too late ' + s.dropped : ''));
+    if (whole && s.thereAndBack.length) { const t = s.thereAndBack.slice().sort((a, b) => a - b); note('  there and back (ms): median ' + Math.round(t[t.length >> 1]) + ', 95th ' + Math.round(t[Math.floor(t.length * 0.95)]) + ', worst ' + Math.round(t[t.length - 1])); }
+    s.since = s.all.length;
+  }
+}
+
+// --- hearing it ----------------------------------------------------------------------------------------------
+function hear(s, frame, number) {
+  if (!ctx || !('AudioDecoder' in window)) return;
+  if (!s.decoder) {
+    try {
+      s.decoder = new AudioDecoder({ output: (data) => play(s, data), error: (err) => note('decoder: ' + err.message) });
+      s.decoder.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 1 });
+    } catch (err) { note('this browser could not make a decoder: ' + err.message); s.decoder = null; return; }
+  }
+  try { s.decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: number * 20000, data: frame })); } catch (err) { note('decode: ' + err.message); }
+}
+function play(s, data) {
+  const frames = data.numberOfFrames, rate = data.sampleRate, samples = new Float32Array(frames);
+  try { data.copyTo(samples, { planeIndex: 0, format: 'f32-planar' }); }
+  catch (err) {                                 // a browser that will not convert: take it as it is
+    if (data.format === 's16' || data.format === 's16-planar') { const raw = new Int16Array(frames * (data.format === 's16' ? data.numberOfChannels : 1)); data.copyTo(raw, { planeIndex: 0 }); const step = raw.length / frames; for (let i = 0; i < frames; i++) samples[i] = raw[i * step] / 32768; }
+    else { const raw = new Float32Array(frames * (data.format === 'f32' ? data.numberOfChannels : 1)); data.copyTo(raw, { planeIndex: 0 }); const step = raw.length / frames; for (let i = 0; i < frames; i++) samples[i] = raw[i * step]; }
+  }
+  data.close();
+  const behind = Number($('buffer').value), now = ctx.currentTime;
+  if (s.next < now + 0.005) {                   // nothing is waiting to be played: the first packet, or the sound ran dry
+    if (s.started) s.dry++;
+    s.next = now + behind; s.started = true;
+  } else if (s.next > now + behind + 0.25) { s.dropped++; return; }     // a pile arrived at once after a stall: sound that late is worth nothing
+  const buffer = ctx.createBuffer(1, frames, rate); buffer.copyToChannel(samples, 0);
+  const source = ctx.createBufferSource(); source.buffer = buffer; source.connect(ctx.destination); source.start(s.next);
+  s.next += frames / rate;
+}
+
+// --- sending -------------------------------------------------------------------------------------------------
+const CHOP = `
+class Chop extends AudioWorkletProcessor {            // hands the page the sound in pieces of 20 ms
+  constructor() { super(); this.piece = new Float32Array(${FRAME}); this.n = 0; }
+  process(inputs) {
+    const channel = inputs[0][0];
+    if (channel) for (let i = 0; i < channel.length;) {
+      const take = Math.min(channel.length - i, ${FRAME} - this.n);
+      this.piece.set(channel.subarray(i, i + take), this.n); this.n += take; i += take;
+      if (this.n === ${FRAME}) { this.port.postMessage(this.piece.slice()); this.n = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor('chop', Chop);`;
+let chopReady = null;
+
+async function startSending() {
+  const what = $('what').value;
+  if (!('AudioEncoder' in window)) { note('this browser has no AudioEncoder: it cannot send sound. It can still listen, and run the timing.'); return; }
+  await ctx.resume();
+  let stream = null, source;
+  if (what === 'microphone') {
+    try { stream = await openMicrophone({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }); }
+    catch (err) { note('the microphone could not be opened: ' + err.name + ': ' + err.message); return; }
+    await ctx.resume();
+    note('microphone: ' + describeMicrophone(stream));
+    source = { out: ctx.createMediaStreamSource(stream), stop() { this.out.disconnect(); } };
+  } else source = what === 'babble' ? babble(ctx, 3600) : tune(ctx, 3600);
+  chopReady = chopReady || ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([CHOP], { type: 'text/javascript' })));
+  await chopReady;
+  const node = new AudioWorkletNode(ctx, 'chop', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
+  const silent = ctx.createGain(); silent.gain.value = 0;
+  source.out.connect(node); node.connect(silent); silent.connect(ctx.destination);       // it must lead somewhere to be run; what it leads to is silence
+  let number = 0;
+  const encoder = new AudioEncoder({
+    output(chunk) {
+      const packet = new Uint8Array(HEAD + chunk.byteLength), view = new DataView(packet.buffer);
+      packet[0] = 0x53; view.setUint16(1, me); view.setUint32(3, number++); view.setUint32(7, Math.round(performance.now()) >>> 0);
+      chunk.copyTo(packet.subarray(HEAD));
+      if (ws && ws.readyState === 1) { ws.send(packet); sentPackets++; sentBytes += packet.length; }
+    },
+    error(err) { note('encoder: ' + err.message); },
+  });
+  // 24 kbit/s in 20 ms frames, set for speech: what VOICE.md's figures assume.
+  const wanted = { codec: 'opus', sampleRate: ctx.sampleRate, numberOfChannels: 1, bitrate: 24000, opus: { frameDuration: 20000, application: 'voip' } };
+  let config = wanted;
+  try { const answer = await AudioEncoder.isConfigSupported(wanted); if (!answer.supported) config = { codec: 'opus', sampleRate: ctx.sampleRate, numberOfChannels: 1, bitrate: 24000 }; }
+  catch (err) { config = { codec: 'opus', sampleRate: ctx.sampleRate, numberOfChannels: 1, bitrate: 24000 }; }
+  encoder.configure(config);
+  note('sending ' + what + ', encoder asked for ' + JSON.stringify(config));
+  let at = 0;
+  node.port.onmessage = (e) => {
+    if (encoder.state !== 'configured') return;
+    encoder.encode(new AudioData({ format: 'f32', sampleRate: ctx.sampleRate, numberOfFrames: FRAME, numberOfChannels: 1, timestamp: at, data: e.data }));
+    at += 20000;
+  };
+  sending = { what, source, node, silent, encoder, stream };
+  $('send').textContent = 'Stop sending'; $('send').classList.add('on');
+}
+function stopSending() {
+  const s = sending; sending = null;
+  s.node.port.onmessage = null; s.source.stop(); s.node.disconnect(); s.silent.disconnect();
+  try { s.encoder.close(); } catch (err) { /* closed already */ }
+  closeMicrophone(s.stream);
+  if (ws && ws.readyState === 1) { const end = new Uint8Array(3); end[0] = 0x45; new DataView(end.buffer).setUint16(1, me); ws.send(end); }
+  $('send').textContent = 'Start sending'; $('send').classList.remove('on');
+  note('stopped sending after ' + sentPackets + ' packets, ' + sentBytes + ' bytes');
+  setTimeout(() => { summaries(true); window.trialDone = true; }, 1500);
+}
+
+$('send').onclick = async () => { begin(); if (sending) stopSending(); else await startSending(); };
+$('listen').onclick = async () => { begin(); await ctx.resume(); note('listening: the context is ' + ctx.state + (('AudioDecoder' in window) ? '' : '; this browser has no AudioDecoder, so it will count packets and play nothing')); $('listen').disabled = true; };
+$('echo').onchange = () => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ echo: $('echo').checked })); if (began) note('send my own sound back to me: ' + $('echo').checked); };
+$('buffer').onchange = () => { if (began) note('playing ' + Math.round(Number($('buffer').value) * 1000) + ' ms behind from now on'); };
+$('timing').onclick = () => {
+  begin();
+  const seconds = Number(new URLSearchParams(location.search).get('timing')) || 30;
+  if (!ws || ws.readyState !== 1) { note('not connected: cannot run the timing'); return; }
+  streams.delete('timing');
+  ws.send(JSON.stringify({ timing: seconds }));
+  note('timing: asked the server for ' + seconds + ' seconds of packets');
+  $('timing').disabled = true;
+  setTimeout(() => { const s = streams.get('timing'); note('TIMING, IN ALL: ' + (s ? summary(s, 0) + (s.missing ? '; MISSING ' + s.missing : '') + '; expected about ' + seconds * 25 : 'nothing arrived')); $('timing').disabled = false; window.timingDone = true; }, seconds * 1000 + 1500);
+};
+$('copy').onclick = () => { summaries(true); copyReport($('copy')); };
+connect();
+</script>

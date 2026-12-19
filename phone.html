@@ -1,0 +1,126 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trial 2: a phone with its microphone on</title>
+<style>
+  body { font: 17px/1.45 system-ui, sans-serif; max-width: 46em; margin: 1.2em auto; padding: 0 1em; color: #222; background: #fafaf7; }
+  button { font: inherit; padding: 0.7em 1em; margin: 0.3em 0.3em 0.3em 0; border-radius: 8px; border: 1px solid #23395d; background: #23395d; color: #fff; }
+  button.plain { background: #fff; color: #23395d; }
+  button.on { background: #8a1c1c; border-color: #8a1c1c; }
+  label { display: inline-block; margin: 0.2em 0.9em 0.2em 0; }
+  select { font: inherit; }
+  pre { background: #fff; border: 1px solid #ccc; padding: 0.7em; overflow: auto; max-height: 50vh; font: 12.5px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
+  #now { font: 13px/1.4 ui-monospace, monospace; background: #eef; padding: 0.5em; min-height: 3em; white-space: pre-wrap; }
+  [hidden] { display: none !important; }
+  #level { height: 10px; background: #2a7; width: 0; transition: width 0.1s; }
+  .heard button { padding: 0.5em 0.7em; font-size: 15px; }
+</style>
+<p><a href="./">&larr; the trials</a></p>
+<h1>Trial 2: a phone with its microphone on</h1>
+<p>Some phones change how they play sound the moment a page opens the microphone: quieter, thinner, or out of the
+earpiece. If a site's rain and music did that whenever voice was switched on, it would matter. This one is done by ear.</p>
+<ol>
+  <li>"Play the sound" and listen for a few seconds. It is a voice-like babble with a note moving from left to right under it.</li>
+  <li>"Microphone on". Listen. Press whichever of the buttons under "What did you hear?" is true.</li>
+  <li>"Microphone off". Listen again, and press what is true.</li>
+  <li>Do it again with a wired headset if you have one, and with a Bluetooth one, pressing "Now using" first each time.</li>
+  <li>"Copy the results".</li>
+</ol>
+<p>
+  <button id="play">Play the sound</button>
+  <button id="mic">Microphone on</button>
+  <button id="copy" class="plain">Copy the results</button>
+</p>
+<p>
+  <label><input type="checkbox" id="ec" checked> echo cancelling</label>
+  <label><input type="checkbox" id="ns" checked> noise suppression</label>
+  <label><input type="checkbox" id="agc" checked> automatic gain</label>
+  <label id="sessionBox" hidden>audio session <select id="session"><option>auto</option><option>playback</option><option>play-and-record</option><option>ambient</option><option>transient</option></select></label>
+</p>
+<div id="now"></div>
+<div id="level"></div>
+<p><strong>Now using:</strong>
+  <span class="heard" id="using"></span></p>
+<p><strong>What did you hear?</strong> (when the microphone went on, or off)
+  <span class="heard" id="heard"></span></p>
+<pre id="log"></pre>
+<script src="common.js"></script>
+<script>
+'use strict';
+let ctx = null, sound = null, stream = null, listening = null, began = false;
+
+const USING = ['the phone\'s own loudspeaker', 'a wired headset', 'a Bluetooth headset', 'a laptop or desktop'];
+const HEARD = ['no change', 'quieter', 'much quieter', 'thinner, like a phone call', 'moved to the earpiece', 'one side only, or no left and right', 'stopped altogether', 'came back as it was', 'did not come back', 'I can hear myself'];
+
+function state() { return (sound ? 'sound playing' : 'no sound') + ', microphone ' + (stream ? 'ON' : 'off'); }
+function note(line) { say(stamp() + '  ' + line); }
+function begin() {
+  if (began) return; began = true;
+  sayBrowser('Trial 2: a phone with its microphone on');
+  ctx = makeContext();
+  ctx.onstatechange = () => note('the context is now ' + ctx.state);
+  if (navigator.mediaDevices) navigator.mediaDevices.ondevicechange = () => note('the devices changed (' + state() + ')');
+  if (navigator.audioSession) {
+    $('sessionBox').hidden = false;
+    navigator.audioSession.onstatechange = () => note('the audio session is now ' + navigator.audioSession.state);
+  }
+  note(describeContext(ctx));
+  setInterval(() => {
+    $('now').textContent = state() + '\n' + describeContext(ctx) + (stream ? '\n' + describeMicrophone(stream) : '');
+    $('level').style.width = listening ? Math.max(0, Math.min(100, (listening.now() + 70) * 1.6)) + '%' : '0';
+  }, 250);
+}
+
+for (const [box, list, lead] of [['using', USING, 'NOW USING: '], ['heard', HEARD, 'HEARD: ']]) {
+  for (const what of list) {
+    const button = document.createElement('button'); button.className = 'plain'; button.textContent = what;
+    button.onclick = () => { begin(); note(lead + what + '   [' + state() + ']'); button.style.outline = '3px solid #2a7'; setTimeout(() => { button.style.outline = ''; }, 500); };
+    $(box).appendChild(button);
+  }
+}
+
+$('play').onclick = async () => {
+  begin();
+  if (sound) { sound.forEach((s) => s.stop()); sound = null; $('play').textContent = 'Play the sound'; $('play').classList.remove('on'); note('sound stopped'); return; }
+  await ctx.resume();
+  // The babble in the middle, and under it a soft note that goes from one side to the other and back every four
+  // seconds: if left and right are lost, or the sound turns thin, the note shows it.
+  const voice = babble(ctx, 900, 0.7); voice.out.connect(ctx.destination);
+  const drone = ctx.createOscillator(), droneGain = ctx.createGain(), side = ctx.createStereoPanner ? ctx.createStereoPanner() : null, sway = ctx.createOscillator(), swayGain = ctx.createGain();
+  drone.type = 'triangle'; drone.frequency.value = 196; droneGain.gain.value = 0.12;
+  drone.connect(droneGain);
+  if (side) { sway.frequency.value = 0.25; swayGain.gain.value = 1; sway.connect(swayGain); swayGain.connect(side.pan); droneGain.connect(side); side.connect(ctx.destination); sway.start(); }
+  else droneGain.connect(ctx.destination);
+  drone.start();
+  sound = [voice, { stop() { drone.stop(); if (side) sway.stop(); droneGain.disconnect(); } }];
+  $('play').textContent = 'Stop the sound'; $('play').classList.add('on');
+  note('sound started; ' + describeContext(ctx));
+};
+
+$('mic').onclick = async () => {
+  begin();
+  if (stream) {
+    if (listening) listening.close(); listening = null;
+    closeMicrophone(stream); stream = null;
+    $('mic').textContent = 'Microphone on'; $('mic').classList.remove('on');
+    note('MICROPHONE OFF');
+    await sleep(1000); note('one second later: ' + describeContext(ctx));
+    return;
+  }
+  const asked = { echoCancellation: $('ec').checked, noiseSuppression: $('ns').checked, autoGainControl: $('agc').checked };
+  if (navigator.audioSession && $('session').value !== 'auto') {
+    try { navigator.audioSession.type = $('session').value; note('audio session asked to be "' + $('session').value + '"'); }
+    catch (err) { note('audio session could not be set: ' + err.message); }
+  }
+  try { stream = await openMicrophone(asked); }
+  catch (err) { note('the microphone could not be opened: ' + err.name + ': ' + err.message); return; }
+  $('mic').textContent = 'Microphone off'; $('mic').classList.add('on');
+  note('MICROPHONE ON, asked for ' + JSON.stringify(asked));
+  note('  given: ' + describeMicrophone(stream));
+  note('  at once: ' + describeContext(ctx));
+  if (ctx.state !== 'running') { try { await ctx.resume(); note('  the context had stopped and was started again: now ' + ctx.state); } catch (err) { note('  the context would not start again: ' + err.message); } }
+  listening = meter(ctx, ctx.createMediaStreamSource(stream));
+  await sleep(1000); note('  one second later: ' + describeContext(ctx) + '; the microphone hears ' + dB(listening ? listening.now() : -120));
+};
+$('copy').onclick = () => copyReport($('copy'));
+</script>
